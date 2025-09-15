@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ícaro (versión fértil)</title>
+<style>
+  :root{
+    --blur-size: 28px;       /* intensidad del blur superior/inferior */
+    --edge-height: 18vh;     /* altura de las franjas de blur */
+    --page-bg: #0b0b10;      /* color de fondo detrás de la imagen */
+    --caption-max: 86ch;     /* ancho máximo del recuadro de subtítulos */
+  }
+
+  /* Fondo con tu imagen panorámica */
+  body{
+    margin:0; min-height:100svh; background:var(--page-bg); color:#fff;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Inter, Arial, "Apple Color Emoji","Segoe UI Emoji";
+    overflow-x:hidden;
+  }
+  .bg{
+    position:fixed; inset:0;
+    display:grid; place-items:center;
+    z-index:-2;
+  }
+  .bg img{
+    width:100%; height:100%; object-fit:cover; object-position:center;
+    /* si prefieres contener sin recortar: cambia a object-fit:contain; background-color rellena */
+    filter:none; transform:translateZ(0);
+  }
+
+  /* Franjas superior e inferior con blur del propio fondo */
+  .edge-blur{ position:fixed; left:0; right:0; z-index:-1; pointer-events:none; }
+  .edge-top  { top:0;    height:var(--edge-height); }
+  .edge-bot  { bottom:0; height:var(--edge-height); }
+  /* El blur toma lo que hay detrás (la foto) y lo difumina,
+     y la máscara hace que se funda hacia el centro */
+  .edge-blur::before{
+    content:""; position:absolute; inset:0;
+    backdrop-filter: blur(var(--blur-size));
+    -webkit-backdrop-filter: blur(var(--blur-size));
+    /* máscara de desvanecimiento */
+    mask: linear-gradient(to bottom, rgba(0,0,0,1), rgba(0,0,0,0.0));
+    -webkit-mask: linear-gradient(to bottom, rgba(0,0,0,1), rgba(0,0,0,0.0));
+  }
+  .edge-bot::before{
+    mask: linear-gradient(to top, rgba(0,0,0,1), rgba(0,0,0,0.0));
+    -webkit-mask: linear-gradient(to top, rgba(0,0,0,1), rgba(0,0,0,0.0));
+  }
+
+  /* Contenido centrado */
+  .wrap{
+    min-height:100svh;
+    display:grid;
+    place-items:center;
+    padding:8vh clamp(16px, 4vw, 48px);
+  }
+
+  /* Contenedor del video con relación 16:9 */
+  .player-shell{
+        opacity: .5;
+    width:min(1100px, 92vw);
+    aspect-ratio:16 / 9;
+    position:relative;
+    border-radius:20px; overflow:hidden;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    outline:1px solid rgba(255,255,255,.09);
+    background: rgba(10,10,14,.45);
+    backdrop-filter: blur(2px) saturate(105%);
+  }
+
+  /* Overlay de subtítulos */
+  .captions{
+    position:absolute; left:0; right:0; bottom:4%;
+    display:flex; justify-content:center; padding:0 24px;
+    pointer-events:none; opacity:0; transition:opacity .18s ease;
+  }
+  .captions.show{ opacity:1; }
+  .caption-bubble{
+    max-width:var(--caption-max);
+    background: rgba(0,0,0,.55);
+    padding: .65rem .9rem; border-radius: 14px;
+    line-height:1.35; font-size: clamp(14px, 1.9vw, 22px);
+    text-align:center; text-shadow: 0 1px 2px rgba(0,0,0,.7);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 6px 18px rgba(0,0,0,.35);
+  }
+
+  /* Título opcional arriba */
+  header{
+    position:fixed; top:120px; left:50%; transform:translateX(-50%);
+    font-weight:600; letter-spacing:.3px; font-size: clamp(14px, 2vw, 18px);
+    padding:.35rem .7rem; border-radius:12px;
+    color:#e9eefc; background:rgba(8,12,24,.35);
+    border:1px solid rgba(255,255,255,.12); backdrop-filter: blur(6px);
+  }
+  .corner-gal{
+  position:fixed; z-index:5;
+  width: min(28vw, 320px);  /* ancho del óvalo */
+  height: min(16vw, 180px); /* alto del óvalo  */
+  overflow:hidden;
+  border-radius: 999px;             /* óvalo */
+  backdrop-filter: blur(6px) saturate(110%);
+  -webkit-backdrop-filter: blur(6px) saturate(110%);
+  background: rgba(10,10,18,.28);
+  border:1px solid rgba(255,255,255,.18);
+  box-shadow: 0 6px 22px rgba(0,0,0,.35);
+  pointer-events:none;              /* no tapa clics del player */
+}
+
+/* Posiciones */
+.corner-gal.tl{ top: 16px; left: 16px; }
+.corner-gal.tr{ top: 16px; right:16px; }
+.corner-gal.bl{ bottom:16px; left: 16px; }
+.corner-gal.br{ bottom:16px; right:16px; }
+
+/* Tira interna que “corre” como marquee */
+.corner-gal .strip{
+  display:flex; align-items:center; gap:10px;
+  height:100%; transform: translateX(0);
+  /* La distancia y duración las ponemos desde JS con variables CSS */
+  animation: gal-move var(--dur, 14s) linear infinite alternate;
+}
+@keyframes gal-move{
+  from{ transform: translateX(0); }
+  to  { transform: translateX(calc(-1 * var(--dx, 240px))); }
+}
+
+/* Thumbnails cuadraditos tipo IG */
+.corner-gal .strip img{
+  height: 78%; aspect-ratio: 1 / 1; object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 3px 10px rgba(0,0,0,.35);
+  flex: 0 0 auto;                   /* no se estiran */
+  filter: saturate(108%);
+}
+
+/* Sutil máscara para desvanecer bordes internos del óvalo */
+.corner-gal::after{
+  opacity: 0.7;
+  content:""; position:absolute; inset:0;
+  pointer-events:none;
+  background:
+    radial-gradient(120% 100% at 0% 50%, rgba(0,0,0,.35), transparent 55%),
+    radial-gradient(120% 100% at 100% 50%, rgba(0,0,0,.35), transparent 55%);
+  mix-blend-mode: multiply;
+}
+  /* Nota: Safari iOS requiere gestures para autoplay con sonido. */
+</style>
+</head>
+<body>
+ <!--  <iframe width="160" height="115" src="https://www.youtube.com/embed/EL1CFbStT4w?si=Kv0gyAGk2b69y0zC" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe> -->
+  <!-- Tu imagen panorámica: reemplaza el src por tu archivo -->
+  <!-- Si usas la que mandaste, puedes nombrarla igual y poner la ruta. -->
+  <div class="bg">
+    <img src="bg.png" alt="Fondo panorámico" />
+  </div>
+
+  <!-- Bordes superior/inferior con blur suave -->
+  <div class="edge-blur edge-top"></div>
+  <div class="edge-blur edge-bot"></div>
+
+  <header>Ícaro no cae: aprende a planear</header>
+
+  <main class="wrap">
+    <div class="corner-gal tl"><div class="strip"></div></div>
+    <div class="corner-gal tr"><div class="strip"></div></div>
+    <div class="corner-gal bl"><div class="strip"></div></div>
+    <div class="corner-gal br"><div class="strip"></div></div>
+    <section class="player-shell" aria-label="Video">
+      <div id="player" style="width:100%; height:100%;"></div>
+
+      <!-- Subtítulos propios controlados por JS -->
+      <div class="captions" id="captions" aria-live="polite" aria-atomic="true">
+        <div class="caption-bubble" id="captionText"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ====== Subtítulos WebVTT incrustados (ejemplo) ======
+       Reemplaza el contenido por tus cues; respeta el formato:
+       HH:MM:SS.mmm --> HH:MM:SS.mmm
+       (puedes dejarlo vacío si luego vas a cargar otro) -->
+  <script id="vtt-data" type="text/plain">
+WEBVTT
+
+00:00:01.000 --> 00:00:08.000
+Señoras y señores, cuando hablo de “piratería digital y material” no me refiero al robo ni a la explotación económica, sino a otra cosa:
+
+00:00:09.200 --> 00:00:19.800
+a la fertilidad cultural que nace cuando la comunidad puede navegar más allá de las rutas marcadas. La historia de la cultura humana es la historia de la transformación y la mezcla: Homero recopilando cantos que no eran suyos, Shakespeare reescribiendo historias populares, el jazz y el hip hop tomando prestados sonidos para reinventar la música.
+
+00:00:20.000 --> 00:00:28.500
+El problema hoy es que el copyright, en su forma más estricta, ha cerrado esa vía. Y al cerrarla, limita no solo los negocios, sino el lenguaje cultural emergente que estamos creando como humanidad. Porque hoy se está gestando un nuevo “abecedario” hecho de imágenes técnicas, de algoritmos, de memes, de sonidos que circulan en red. 
+
+00:00:28.000 --> 00:00:35.500
+Este abecedario todavía es pobre porque los formatos sociales lo restringen. Pero tiene el potencial de convertirse en una forma de comunicación tan amplia como la literatura o el cine lo fueron en su tiempo
+
+00:00:35.900 --> 00:00:43.500
+Permítanme dar ejemplos concretos: si en el video Aeroplane de Red Hot Chili Peppers se nos permitiera usar la pista de bajo, no sería un robo. Sería un homenaje. Un diálogo vivo con la fuente. 
+
+00:00:43.900 --> 00:00:50.500
+De hecho, eso es exactamente lo que fue el nacimiento del hip hop: Grandmaster Flash, DJ Kool Herc, Afrika Bambaataa y tantos otros construyeron una revolución cultural mundial a partir de mezclas y samples. El hip hop no destruyó las fuentes, las revitalizó. Hoy, sin embargo, esa vía está cerrada: el remix ha sido criminalizado, cuando en realidad es el corazón mismo de la innovación cultural.
+
+00:00:50.900 --> 00:01:55.900
+Otro ejemplo es el estilo Ghibli. La obra de Hayao Miyazaki es única, pero el mundo entero la ha homenajeado y reinterpretado. Y lejos de robarle esencia, esos homenajes la multiplican. 
+
+00:00:50.900 --> 00:01:01.900
+Ghibli no es solo un estudio: es una estética que ya pertenece a la humanidad, porque inspira ilustradores, cineastas, escritores, incluso diseñadores de videojuegos que jamás conocieron a Miyazaki en persona. Ese es un caso de éxito: el canon se expande sin perder el respeto a la fuente.
+
+00:01:51.900 --> 00:01:20.900
+Por eso mi propuesta no es destruir el copyright, sino reformularlo. Pasar de una lógica de propiedad cerrada a una lógica de propiedad fértil. No se trata de que cualquiera pueda lucrar sin permiso. Se trata de reconocer que permitir el homenaje, el remix, la cita, el sample, el fan art, no debilita una obra, sino que la fortalece. Que cada reinterpretación auténtica no es un robo, es una siembra.
+
+00:01:21.900 --> 00:01:27.900
+La apertura parcial de los universos narrativos —mediante licencias de fan art, canones múltiples, acceso controlado a pistas o fragmentos para homenajes— enriquecería no solo a la cultura, sino también a la industria. 
+
+00:01:27.900 --> 00:01:35.900
+Habría más diversidad de narrativas, más audiencias llegando desde ángulos inesperados, más innovación estética sin costo adicional. Y sobre todo: más vida para los mitos que ustedes mismos han ayudado a crear.
+
+
+00:01:35.900 --> 00:03:55.900
+En lugar de ver a los fans como piratas, véanlos como coautores de la longevidad de las obras. Porque al final, lo peor que puede pasarle a una historia no es ser remezclada. Lo peor es ser olvidada.
+  </script>
+  <script>
+window.POST = {
+  title: "Ícaro no cae: aprende a planear",
+  date: "2025-09-15",
+  tags: ["ensayo", "danza", "fertilidad cultural"],
+  youtubeId: "UT8kvmUy0KU",
+  heroImage: "tu-foto.jpg",
+  captionsVTT: "subtitulos/icarus.vtt", // o null si usas el embebido
+  galleryImgs: [
+    "imgs/01.png","imgs/02.png","imgs/03.png","imgs/04.png","imgs/05.png",
+    "imgs/06.png","imgs/07.png","imgs/08.png","imgs/09.png","imgs/10.png"
+  ]
+};
+</script>
+  <!-- ====== YouTube IFrame API ====== -->
+  <script>
+    // 1) Ajusta aquí el ID del video:
+    window.POST.YT_VIDEO_ID = "UT8kvmUy0KU"; // <— reemplázalo por el tuyo
+
+    // 2) Parseo súper simple de VTT incrustado en <script id="vtt-data">
+    function parseVTT(text){
+      const lines = text.replace(/\r/g,"").split("\n");
+      const cues = [];
+      let i=0;
+      const ts = s => {
+        // "hh:mm:ss.mmm" o "mm:ss.mmm"
+        const p = s.trim().split(":").map(Number);
+        let h=0,m=0,rest="0";
+        if(p.length===3){ [h,m] = p; rest = s.trim().split(":").slice(-1)[0]; }
+        else { [m] = p; rest = s.trim().split(":").slice(-1)[0]; }
+        const [sec, ms='0'] = rest.split(".");
+        return (h*3600 + m*60 + Number(sec)) + (Number(ms)||0)/1000;
+      };
+
+      while(i<lines.length){
+        const line = lines[i].trim();
+        i++;
+        if(!line) continue;
+        // Buscamos línea de tiempos
+        if(line.includes("-->")){
+          const [a,b] = line.split("-->");
+          let txt = [];
+          while(i<lines.length && lines[i].trim()!==""){
+            txt.push(lines[i++]);
+          }
+          cues.push({ start: ts(a), end: ts(b), text: txt.join("\n") });
+        }
+      }
+      return cues;
+    }
+
+    let player, poll=null, cues=[], captionsOn=false;
+
+    function onYouTubeIframeAPIReady(){
+      player = new YT.Player('player', {
+        videoId:  window.POST.YT_VIDEO_ID,
+        playerVars: {
+          rel: 0, modestbranding: 1, color: "white",
+          cc_load_policy: 0, // usamos nuestros subtítulos
+          playsinline: 1
+        },
+        events: { onReady, onStateChange }
+      });
+    }
+
+    function onReady(){
+      // Preparamos VTT
+      const raw = document.getElementById('vtt-data')?.textContent ?? "";
+      cues = parseVTT(raw);
+      // Preparamos polling
+      poll = setInterval(updateCaptions, 180);
+    }
+
+    function onStateChange(e){
+      const state = e.data;
+      const cap = document.getElementById('captions');
+      // Mostrar subtítulos sólo cuando está reproduciendo
+      if(state === YT.PlayerState.PLAYING){
+        cap.classList.add('show'); captionsOn = true;
+      } else {
+        cap.classList.remove('show'); captionsOn = false;
+        // limpia texto cuando se pausa/termina
+        document.getElementById('captionText').textContent = "";
+      }
+    }
+
+    function updateCaptions(){
+      if(!player || !cues.length || !captionsOn) return;
+      const t = player.getCurrentTime?.() || 0;
+      const cue = cues.find(c => t >= c.start && t < c.end);
+      const el = document.getElementById('captionText');
+      const current = el.textContent;
+      const next = cue ? cue.text : "";
+      if(current !== next){onCaptionChange();el.textContent = next;} 
+    }
+
+    // Inyecta la API de YouTube
+    (function(){
+      const tag = document.createElement('script');
+      tag.src = "https://www.youtube.com/iframe_api";
+      document.head.appendChild(tag);
+    })();
+  </script>
+  <script>
+/* ====== CONFIGURA tus imágenes aquí ======
+   Usa rutas locales o URLs. Pon muchas; tomamos muestras al azar. */
+const GALLERY_IMGS = window.POST.galleryImgs;
+
+/* Helpers */
+function sample(arr, n){
+  const a = arr.slice();
+  for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a.slice(0, n);
+}
+
+function populateGallery(el, urls){
+  const strip = el.querySelector('.strip');
+  strip.innerHTML = "";
+  urls.forEach(src=>{
+    const img = new Image();
+    img.src = src; img.loading = "lazy";
+    strip.appendChild(img);
+  });
+  // duplicamos algunos para que el desplazamiento tenga “colita”
+  urls.slice(0, 2).forEach(src=>{
+    const img = new Image();
+    img.src = src; img.loading = "lazy";
+    strip.appendChild(img);
+  });
+
+  // Cuando carguen, calculamos la distancia de scroll y duración
+  // (si ya están en caché, esto corre igual).
+  requestAnimationFrame(()=>{
+    const dx = Math.max(0, strip.scrollWidth - el.clientWidth);
+    strip.style.setProperty('--dx', dx + "px");
+    // duración proporcional a la distancia, con límites
+    const base = 12; // seg por ~300px
+    const dur = Math.min(28, Math.max(10, base * (dx/300 || 1)));
+    strip.style.setProperty('--dur', dur + "s");
+  });
+}
+
+function refreshAllGalleries(){
+  const corners = document.querySelectorAll('.corner-gal');
+  corners.forEach((el, idx)=>{
+    // Cambiamos aleatoriamente entre 4–6 thumbs por óvalo
+    const count = 4 + Math.floor(Math.random()*3);
+    populateGallery(el, sample(GALLERY_IMGS, Math.min(count, GALLERY_IMGS.length)));
+  });
+}
+
+/* Llama esto CADA VEZ que cambie el subtítulo.
+   ——— INTEGRA EL HOOK EN TU CÓDIGO EXISTENTE ———
+   En tu función updateCaptions(), donde haces:
+     if(current !== next) { el.textContent = next; ... }
+   agrega la línea: onCaptionChange();
+*/
+function onCaptionChange(){
+  refreshAllGalleries();
+}
+
+/* Inicializa una vez al cargar */
+window.addEventListener('load', refreshAllGalleries);
+
+/* Opcional: anima sentidos opuestos por esquina */
+function setAlternatingDirections(){
+  const tl = document.querySelector('.corner-gal.tl .strip');
+  const tr = document.querySelector('.corner-gal.tr .strip');
+  const bl = document.querySelector('.corner-gal.bl .strip');
+  const br = document.querySelector('.corner-gal.br .strip');
+  if(tl) tl.style.animationDirection = "alternate";
+  if(tr) tr.style.animationDirection = "alternate-reverse";
+  if(bl) bl.style.animationDirection = "alternate-reverse";
+  if(br) br.style.animationDirection = "alternate";
+}
+setAlternatingDirections();
+
+/* ====== [IMPORTANTE] Conexión con tus subtítulos ======
+   En tu script original, localiza este fragmento dentro de updateCaptions():
+
+     if(current !== next) {
+       el.textContent = next;
+       onCaptionChange();     // <-- agrega esta llamada
+     }
+
+   Con eso, cada cambio de subtítulo refresca las cuatro galerías.
+*/
+</script>
+
+</body>
+</html>
